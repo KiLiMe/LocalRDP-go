@@ -13,4 +13,3 @@
 - 界面文案只改 `locales/en.json` 与 `locales/zh-Hans.json`，随后跑 `go tool mygo generate`。不手改生成物 `locales/catalog_gen.go`；代码使用 `locales.Settings()` 等 accessor。
 - 版本只改 `mygo.json` 的 `version`，使用 SemVer；资源由 mygo 注入，不手工添加 `.syso`。构建、资源生成和 tag 发布按 [构建与发布](docs/构建与发布.md) 执行。
 - 新增已知故障时，同时更新 `internal/fault/fault.go` 的常量与一句话，以及 `docs/故障代码.md` 的总表和对应章节；`internal/fault/fault_test.go` 检查覆盖。界面只显示代码与一句话，不把故障码当作进程退出码。
-- 提交前执行 `go vet ./...`、`gofmt -l .`（有输出即失败）、`pwsh .\Scripts\build.ps1 -Test`。改动窗口代码后重启 GUI 再验证；实时会话测试的条件见 [构建与发布](docs/构建与发布.md#测试)。

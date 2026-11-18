@@ -51,9 +51,6 @@ var about = map[Code]string{
 	ClipBridgeFailed: "文件剪贴板桥未能就绪，文件复制粘贴可能受影响（文本和图片仍走 RDP 原生重定向）",
 }
 
-// doc is where the details for a code are kept, from the project root.
-const doc = "docs/故障代码.md"
-
 // Short is what the code means, in one line.
 func (c Code) Short() string { return about[c] }
 
@@ -67,15 +64,13 @@ func (c Code) Known() bool {
 	return ok
 }
 
-// Line is what the program prints for a fault: the code, what it means, and
-// where the rest is written. detail carries what only this run knows (0xD07,
-// an HRESULT) and is left out when empty.
+// Line prints the code and summary, with optional diagnostic detail.
 func Line(c Code, detail string) string {
 	s := string(c) + " " + c.Short()
 	if detail != "" {
 		s += "（" + detail + "）"
 	}
-	return s + "，详见 " + doc
+	return s
 }
 
 // Find picks the fault line out of what a session printed, so the window can

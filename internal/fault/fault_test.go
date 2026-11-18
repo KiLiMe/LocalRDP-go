@@ -47,12 +47,10 @@ func TestCodesAreDocumented(t *testing.T) {
 	}
 }
 
-func TestLineIsTheCodeAndWhereToRead(t *testing.T) {
+func TestLineIsTheCodeAndDetail(t *testing.T) {
 	line := Line(TLSHandshake, "0xD07")
-	for _, want := range []string{"E202", "0xD07", doc} {
-		if !strings.Contains(line, want) {
-			t.Errorf("line %q does not carry %q", line, want)
-		}
+	if want := "E202 " + TLSHandshake.Short() + "（0xD07）"; line != want {
+		t.Errorf("Line = %q; want %q", line, want)
 	}
 	if bare := Line(ControlBroken, ""); strings.Contains(bare, "（）") {
 		t.Errorf("empty detail left empty brackets: %q", bare)
