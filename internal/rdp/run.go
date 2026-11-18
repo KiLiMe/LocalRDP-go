@@ -133,11 +133,18 @@ func Run(args []string) int {
 	if len(args) >= 2 && eqFold(args[1], "--clip-bridge") {
 		expect := uint32(kNoSession)
 		var parent uint32
+		var config clipConfig
 		for i := 2; i < len(args); i++ {
 			switch {
 			case eqFold(args[i], "--expect-session") && i+1 < len(args):
 				i++
 				expect = parseU32(args[i])
+			case eqFold(args[i], "--clip-dir") && i+1 < len(args):
+				i++
+				config.Dir = args[i]
+			case eqFold(args[i], "--clip-run") && i+1 < len(args):
+				i++
+				config.Run = args[i]
 			case eqFold(args[i], "--parent-pid") && i+1 < len(args):
 				i++
 				parent = parseU32(args[i])
@@ -147,7 +154,7 @@ func Run(args []string) int {
 			logError("--clip-bridge 在错误的会话中运行")
 			return int(ExitError)
 		}
-		clipBridgeMain(clipRoleChild, parent)
+		clipBridgeMain(clipRoleChild, parent, config, nil)
 		return int(ExitOk)
 	}
 

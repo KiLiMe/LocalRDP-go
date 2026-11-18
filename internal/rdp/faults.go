@@ -37,7 +37,7 @@ func (s *hostState) fail(c fault.Code, detail string) {
 	if s.code != "" {
 		return
 	}
-	s.code, s.detail = c, detail
+	s.code = c
 	s.failed = true
 	line := fault.Line(c, detail)
 	printErr(line)

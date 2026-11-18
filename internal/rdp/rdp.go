@@ -251,27 +251,6 @@ func viewSize(hwnd win.HWND, opt *StartOptions) (int32, int32) {
 	return 1280, 800
 }
 
-// resolveScale is the desktop scale the stretch mode starts with: --scale
-// when it is given, 100 otherwise.
-//
-// Stretch is the one mode where the scale must not follow the screen: the
-// control lays the desktop out in baseW×baseH pixels and SmartSizing fits that
-// picture into a window of another size, so a 150% layout would be magnified a
-// second time. A machine that wants bigger text there says so: --scale.
-func resolveScale(_ win.HWND, opt *StartOptions) (int32, int32) {
-	pct := int32(opt.Scale)
-	if pct <= 0 {
-		pct = 100
-	}
-	if pct < 100 {
-		pct = 100
-	}
-	if pct > 500 {
-		pct = 500
-	}
-	return pct, deviceScaleFor(pct)
-}
-
 // desktopScale is the desktop scale factor the session lays out at. Stretch
 // takes --scale; fit and fixed follow the screen the window is on, because
 // there the desktop's pixels are the window's pixels — a 150% screen gets a
@@ -282,8 +261,7 @@ func resolveScale(_ win.HWND, opt *StartOptions) (int32, int32) {
 // screen instead of growing with the host's scaling.
 func desktopScale(opt StartOptions, sizeMode string, hostDPI uint32) int32 {
 	if sizeMode == store.SizeScale {
-		ds, _ := resolveScale(0, &opt)
-		return ds
+		return clampI32(int32(opt.Scale), 100, 500)
 	}
 	if opt.NoScaleInherit {
 		return 100
@@ -463,7 +441,7 @@ func (h *axHost) configure(opt *StartOptions) bool {
 		logInfo("Drive redirection requested (RDPDR + DriveCollection)")
 	}
 	if opt.Clipboard {
-		logInfo("CLIPRDR 已启用；文件复制走环回 CF_HDROP 桥")
+		logInfo("CLIPRDR 已启用；文件剪贴板桥将在登录后单独启动")
 	}
 	if adv != nil {
 		vtCall(adv, 2)
@@ -477,7 +455,8 @@ func (h *axHost) configure(opt *StartOptions) bool {
 		logError("ConnectToChildSession 设置失败 " + formatHr(uint32(hr)))
 		return false
 	}
-	if v, hr := h.getExtended("ConnectToChildSession"); true {
+	{
+		v, hr := h.getExtended("ConnectToChildSession")
 		logf("ConnectToChildSession get hr=%s vt=%d value=%s",
 			formatHr(uint32(hr)), v.VT, variantString(&v))
 		variantClear(&v)
@@ -489,7 +468,6 @@ func (h *axHost) configure(opt *StartOptions) bool {
 	h.putExtendedI4("DesktopScaleFactor", ds)
 	h.putExtendedI4("DeviceScaleFactor", deviceScaleFor(ds))
 
-	h.appliedW, h.appliedH, h.appliedScale = int(desk_w), int(desk_h), int(ds)
 	logf("Initial desktop %dx%d @%d%% size=%s", desk_w, desk_h, ds, store.NormalizeSizeMode(opt.SizeMode))
 	return true
 }

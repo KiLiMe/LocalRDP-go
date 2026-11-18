@@ -2,6 +2,7 @@ package rdp
 
 import (
 	"github.com/lxn/win"
+	"time"
 
 	"localrdp/internal/fault"
 	"localrdp/internal/win32"
@@ -138,11 +139,12 @@ func (s *hostState) onLaunchResult(kind, pid uintptr) uintptr {
 	switch kind {
 	case launchClipBridge:
 		if pid == 0 {
+			s.clipAwaitUntil = time.Time{}
 			s.warn(fault.ClipBridgeFailed, "")
 			return 0
 		}
-		s.clipStarted = true
-		logf("Clipboard bridge started in child session pid=%d", pid)
+		logf("Clipboard bridge process created pid=%d; waiting for readiness", pid)
+		win.SetTimer(s.hwnd, kTimerClip, 400, 0)
 	case launchSessionEntry:
 		if pid == 0 {
 			logError("Failed to start the session entry process in the child session.")
@@ -163,7 +165,28 @@ func (s *hostState) startClipBridge() {
 	if sid == kNoSession {
 		return
 	}
+	if !s.clip.running() {
+		s.warn(fault.ClipBridgeFailed, "父会话文件桥未就绪")
+		return
+	}
+	config := s.clip.config
+	if config.childReady(sid) {
+		s.clipAwaitUntil = time.Time{}
+		logInfo("Clipboard bridge ready in child session")
+		return
+	}
+	if !s.clipAwaitUntil.IsZero() {
+		if time.Now().After(s.clipAwaitUntil) {
+			s.clipAwaitUntil = time.Time{}
+			s.warn(fault.ClipBridgeFailed, "等待文件桥就绪超时")
+		} else {
+			win.SetTimer(s.hwnd, kTimerClip, 400, 0)
+		}
+		return
+	}
+	s.clipAwaitUntil = time.Now().Add(10 * time.Second)
 	cmd := buildCommandLine([]string{win32.ExePath(), "--clip-bridge",
+		"--clip-dir", config.Dir, "--clip-run", config.Run,
 		"--expect-session", win32.Itoa(int(sid)), "--parent-pid", win32.Itoa(int(currentProcessID()))})
 	s.launchAsync(launchClipBridge, sid, cmd)
 }

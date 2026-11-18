@@ -8,7 +8,6 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/json"
-	"fmt"
 	"io"
 	"os"
 	"sort"
@@ -344,6 +343,3 @@ func ObjectSchema(props map[string]any, required []string, allowExtra bool) map[
 func Prop(typ, desc string) map[string]any {
 	return map[string]any{"type": typ, "description": desc}
 }
-
-// ensure fmt is used even when logging is disabled
-var _ = fmt.Sprintf

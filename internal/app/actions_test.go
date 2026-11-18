@@ -52,7 +52,7 @@ func TestValidateChecksTheForm(t *testing.T) {
 		{"100 is the lowest scale", with(good, func(s *store.Session) { s.Scale = 100 }), true, ""},
 	}
 	for _, c := range cases {
-		a := &actions{}
+		a := &App{}
 		a.St.Form = c.form
 		got, ok := a.validate()
 		if ok != c.ok || a.St.FormErrOn != c.errOn {

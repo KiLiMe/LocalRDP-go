@@ -36,7 +36,7 @@ func pickText(on bool, yes, no string) string {
 }
 
 // pickColor picks one of two colors.
-func pickColor(t *myui.Theme, on bool, yes, no myui.Color) myui.Color {
+func pickColor(on bool, yes, no myui.Color) myui.Color {
 	if on {
 		return yes
 	}

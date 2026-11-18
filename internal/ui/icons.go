@@ -45,7 +45,7 @@ var (
 func iconButton(c *myui.Context, ic icon, tip string, on bool, fn func()) {
 	t := c.Theme()
 	box := myui.Box(c).Size(26, 26).Shrink(0).Center().Radius(6).Cursor(myui.CursorPointer).
-		Background(pickColor(t, on, t.Accent, myui.RGBA(0, 0, 0, 0))).OnClick(fn).Tooltip(tip)
+		Background(pickColor(on, t.Accent, myui.RGBA(0, 0, 0, 0))).OnClick(fn).Tooltip(tip)
 	// Windows 11 washes a button's own surface in on hover rather than
 	// outlining it, so the icon keeps its color and the box changes.
 	if box.Hovered() && !on {
@@ -53,6 +53,6 @@ func iconButton(c *myui.Context, ic icon, tip string, on bool, fn func()) {
 	}
 	box.Children(func() {
 		myui.Icon(c, ic.svg).Size(14, 14).
-			TextColor(pickColor(t, on, t.AccentText, t.TextMuted))
+			TextColor(pickColor(on, t.AccentText, t.TextMuted))
 	})
 }

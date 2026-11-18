@@ -192,7 +192,7 @@ func RunRdpSession(opt StartOptions, jobPath string) int {
 		return int(ExitError)
 	}
 	if opt.Clipboard {
-		startClipHost()
+		s.clip = startClipHost()
 	}
 	s.host.connect()
 
@@ -218,7 +218,7 @@ func RunRdpSession(opt StartOptions, jobPath string) int {
 	// 还没断开就退出＝把半开的握手留给下一次连接，先干净地挂断。
 	s.hangUpCleanly()
 	s.unregisterSelf()
-	stopClipHost()
+	s.clip.stop()
 	logf("剪辑板宿主已停止")
 	if s.host != nil {
 		s.host.release()

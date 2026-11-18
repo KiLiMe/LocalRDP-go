@@ -19,9 +19,8 @@ import (
 
 // App is the window and what it acts on.
 type App struct {
-	Win  *mygo.Window
-	St   ui.State
-	Opts Options
+	Win *mygo.Window
+	St  ui.State
 
 	mu   sync.Mutex
 	busy bool
@@ -29,9 +28,9 @@ type App struct {
 
 // newApp makes the state of a window from what the store remembers.
 func newApp(session store.Session, opts Options) *App {
-	a := &App{Opts: opts}
+	a := &App{}
 	st := &a.St
-	st.Act = (*actions)(a)
+	st.Act = a
 	st.Settings = store.LoadSettings()
 	st.Form = session
 	st.Password = ""

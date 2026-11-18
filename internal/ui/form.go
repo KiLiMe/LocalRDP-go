@@ -201,7 +201,7 @@ func (st *State) tile(c *myui.Context, label, value string, ok bool) {
 	myui.Row(c).Grow(1).Basis(0).MinWidth(0).Height(32).PaddingX(10).Radius(8).Gap(7).
 		AlignItems(myui.Center).Background(tile(t)).Border(1, t.Border).Children(func() {
 		myui.Box(c).Size(6, 6).Radius(3).Shrink(0).
-			Background(pickColor(t, ok, t.Success, pickColor(t, !ok, t.TextMuted, t.Success)))
+			Background(pickColor(ok, t.Success, t.TextMuted))
 		myui.Text(c, label).FontSize(11).TextColor(t.TextMuted).SingleLine()
 		myui.Spacer(c)
 		myui.Text(c, value).FontSize(11).TextColor(t.Text).SingleLine()
@@ -267,7 +267,7 @@ func (st *State) displayCard(c *myui.Context) {
 		myui.Row(c).Gap(8).AlignItems(myui.Center).Children(func() {
 			myui.Text(c, locales.Resolution()).FontSize(12).TextColor(t.TextMuted).Grow(1)
 			myui.Text(c, pickText(st.CustomRes, locales.ResolutionCustom(), locales.ResolutionPreset())).
-				FontSize(10).TextColor(pickColor(t, st.CustomRes, t.Accent, t.TextMuted))
+				FontSize(10).TextColor(pickColor(st.CustomRes, t.Accent, t.TextMuted))
 		})
 		st.resolutionPills(c)
 		myui.Row(c).Gap(10).AlignItems(myui.Start).Children(func() {
@@ -337,8 +337,8 @@ func pill(c *myui.Context, label string, on bool, span int, ic *icon, fn func())
 	t := c.Theme()
 	box := myui.Box(c).MinHeight(28).Center().Radius(6).Cursor(myui.CursorPointer).
 		PaddingX(8).PaddingY(3).OnClick(fn).
-		Background(pickColor(t, on, tint(t), t.Surface)).
-		Border(1, pickColor(t, on, t.Accent, t.Border))
+		Background(pickColor(on, tint(t), t.Surface)).
+		Border(1, pickColor(on, t.Accent, t.Border))
 	if span > 1 {
 		box.ColumnSpan(span)
 	}
@@ -348,10 +348,10 @@ func pill(c *myui.Context, label string, on bool, span int, ic *icon, fn func())
 	box.Children(func() {
 		myui.Row(c).Gap(5).AlignItems(myui.Center).Children(func() {
 			if ic != nil {
-				myui.Icon(c, ic.svg).Size(12, 12).TextColor(pickColor(t, on, t.Accent, t.TextMuted))
+				myui.Icon(c, ic.svg).Size(12, 12).TextColor(pickColor(on, t.Accent, t.TextMuted))
 			}
 			myui.Text(c, label).FontSize(11).
-				TextColor(pickColor(t, on, t.Accent, t.Text)).SingleLine()
+				TextColor(pickColor(on, t.Accent, t.Text)).SingleLine()
 		})
 	})
 }

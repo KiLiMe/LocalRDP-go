@@ -6,7 +6,6 @@ import (
 	"os/exec"
 	"strconv"
 	"strings"
-	"syscall"
 
 	"localrdp/internal/win32"
 )
@@ -62,5 +61,3 @@ func copyText(s string) error {
 func stderrf(format string, args ...any) {
 	_, _ = fmt.Fprintf(os.Stderr, format, args...)
 }
-
-var _ = syscall.SysProcAttr{}

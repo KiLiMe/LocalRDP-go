@@ -684,6 +684,5 @@ func (s *hostState) resetConnection() {
 	s.closing = false
 	s.appliedW, s.appliedH, s.appliedScale = 0, 0, 0
 	s.baseW, s.baseH, s.baseScale = 0, 0, 0
-	s.clipStarted = false
 	s.invalidateBar()
 }

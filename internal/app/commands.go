@@ -48,32 +48,31 @@ func takeCommands() []string {
 // press runs one named button on the UI thread.
 func (a *App) press(name string) {
 	a.Do(func() {
-		act := (*actions)(a)
 		id := a.activeID()
 		a.appendLog([]string{"click " + name})
 		switch name {
 		case "open":
-			act.OpenSession()
+			a.OpenSession()
 		case "status":
-			act.RefreshStatus()
+			a.RefreshStatus()
 		case "stop":
-			act.LogOff()
+			a.LogOff()
 		case "forget-password":
-			act.ForgetPassword()
+			a.ForgetPassword()
 		case "data-folder":
-			act.OpenDataFolder()
+			a.OpenDataFolder()
 		case "reconnect":
-			act.ReconnectSession(id)
+			a.ReconnectSession(id)
 		case "show":
-			act.ShowSession(id)
+			a.ShowSession(id)
 		case "close-session":
-			act.CloseSession(id)
+			a.CloseSession(id)
 		case "refresh":
-			act.RefreshStatus()
+			a.RefreshStatus()
 		case "clear-log":
-			act.ClearLog()
+			a.ClearLog()
 		case "copy-log":
-			act.CopyLog()
+			a.CopyLog()
 		default:
 			a.appendLog([]string{"unknown click " + name + "，可用：" + strings.Join(store.GuiCommands, " ")})
 		}

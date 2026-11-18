@@ -6,7 +6,6 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
-	"unsafe"
 
 	"localrdp/internal/store"
 	"localrdp/internal/win32"
@@ -22,9 +21,6 @@ import (
 // stop path ends.
 
 var (
-	procGetExitCodeProcess = kernel32.NewProc("GetExitCodeProcess")
-	// kStillActive is what GetExitCodeProcess says about a running process.
-	kStillActive = 259
 	// kHostCloseWait is how long a host gets to act on WM_CLOSE before it is
 	// ended: a window whose loop is gone never acts on it.
 	kHostCloseWait = 3 * time.Second
@@ -124,27 +120,13 @@ func listHosts() []hostRecord {
 			_ = os.Remove(path)
 			continue
 		}
-		if !pidAlive(rec.PID) {
+		if !processAlive(rec.PID) {
 			_ = os.Remove(path)
 			continue
 		}
 		out = append(out, rec)
 	}
 	return out
-}
-
-// pidAlive reports whether a process id still names a running process.
-func pidAlive(pid uint32) bool {
-	h, _, _ := procOpenProcess.Call(0x1000 /*PROCESS_QUERY_LIMITED_INFORMATION*/, 0, uintptr(pid))
-	if h == 0 {
-		return false
-	}
-	defer procCloseHandle.Call(h)
-	var code uint32
-	if r, _, _ := procGetExitCodeProcess.Call(h, uintptr(unsafe.Pointer(&code))); r == 0 {
-		return false
-	}
-	return code == uint32(kStillActive)
 }
 
 // terminatePID ends one process, no questions: only leftovers and hosts that
@@ -170,12 +152,12 @@ func closeHost(rec hostRecord, wait time.Duration) bool {
 	win32.CloseWindow(int(rec.PID))
 	deadline := time.Now().Add(wait)
 	for time.Now().Before(deadline) {
-		if !pidAlive(rec.PID) {
+		if !processAlive(rec.PID) {
 			return true
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
-	if !pidAlive(rec.PID) {
+	if !processAlive(rec.PID) {
 		return true
 	}
 	logWarn("宿主 pid=" + win32.Itoa(int(rec.PID)) + " 不响应关闭，结束进程")

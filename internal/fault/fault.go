@@ -48,7 +48,7 @@ var about = map[Code]string{
 	Disconnected:     "连接被断开",
 	ControlBroken:    "远程桌面控件起不来或报了致命错误",
 	LaunchFailed:     "子会话起来了，但要在里面运行的程序没能启动",
-	ClipBridgeFailed: "子会话里的剪贴板桥没起来，文件复制粘贴会不可用（文本不受影响）",
+	ClipBridgeFailed: "文件剪贴板桥未能就绪，文件复制粘贴可能受影响（文本和图片仍走 RDP 原生重定向）",
 }
 
 // doc is where the details for a code are kept, from the project root.

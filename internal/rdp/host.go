@@ -47,9 +47,8 @@ const (
 )
 
 type hostState struct {
-	host   *axHost
-	hwnd   win.HWND
-	axHwnd win.HWND
+	host *axHost
+	hwnd win.HWND
 	// m is the bar's numbers for the dpi of the screen the window is on.
 	m barMetrics
 	// hostDPI is the dpi of the screen the window opened on, and the one the
@@ -71,10 +70,8 @@ type hostState struct {
 	fullscreen    bool
 	discReason    int32
 	extReason     int32
-	// code and detail are the fault the window ends with, when it is one the
-	// program knows; faults.go says which failures get one.
-	code   fault.Code
-	detail string
+	// code records the first known fault; faults.go maps failures to codes.
+	code fault.Code
 
 	overlayHover                     uintptr
 	overlayTracked                   bool
@@ -107,15 +104,16 @@ type hostState struct {
 	// fixedW, fixedH are the outer size a fixed window is locked to.
 	fixedW, fixedH int32
 	watchdogTicks  int
+	clipAwaitUntil time.Time
+	clip           *clipEndpoint // owned by this host; accessed on its window thread
 
 	restorePlacement win.WINDOWPLACEMENT
 	restoreStyle     uint32
 	restoreExStyle   uint32
 	hasRestore       bool
 
-	clipStarted bool
-	discDone    bool
-	discSeen    bool
+	discDone bool
+	discSeen bool
 	// resizable is whether the window got WS_THICKFRAME: fixed size windows
 	// have no grip to drag.
 	resizable bool

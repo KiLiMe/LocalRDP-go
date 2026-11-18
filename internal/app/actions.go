@@ -6,7 +6,6 @@ import (
 	"os/exec"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"localrdp/internal/fault"
@@ -17,21 +16,8 @@ import (
 	"localrdp/locales"
 )
 
-// actions is the App as the interface calls it: every method changes the
-// state on the UI thread and asks for a frame.
-type actions App
-
-// The actions are the App as the interface calls it, so its own methods
-// are the App's.
-
-func (a *actions) Do(fn func())              { (*App)(a).Do(fn) }
-func (a *actions) Invalidate()               { (*App)(a).Invalidate() }
-func (a *actions) Busy() bool                { return (*App)(a).Busy() }
-func (a *actions) setBusy(on bool, s string) { (*App)(a).setBusy(on, s) }
-func (a *actions) appendLog(lines []string)  { (*App)(a).appendLog(lines) }
-
 // validate checks the form and says what is wrong with it.
-func (a *actions) validate() (store.Session, bool) {
+func (a *App) validate() (store.Session, bool) {
 	st := &a.St
 	st.FormErr, st.FormErrOn = "", ""
 	s := st.Form
@@ -66,7 +52,7 @@ func badUserName(user string) bool {
 }
 
 // OpenSession starts the child session of the form.
-func (a *actions) OpenSession() {
+func (a *App) OpenSession() {
 	st := &a.St
 	s, ok := a.validate()
 	if !ok {
@@ -91,7 +77,7 @@ func (a *actions) OpenSession() {
 
 // open runs the child process and follows it: the tab shows up as soon as
 // the session exists, and closes once the process is done.
-func (a *actions) open(s store.Session, password string) {
+func (a *App) open(s store.Session, password string) {
 	defer a.setBusy(false, "")
 	id := s.ID()
 	cmd := childCommand(s, password)
@@ -163,7 +149,7 @@ func (a *actions) open(s store.Session, password string) {
 
 // finish marks a session done once its child process has ended, and
 // drops its tab when the window closed it.
-func (a *actions) finish(id string, code int) {
+func (a *App) finish(id string, code int) {
 	a.Do(func() {
 		for i := range a.St.Sessions {
 			if a.St.Sessions[i].Session.ID() == id {
@@ -196,7 +182,7 @@ func (a *actions) finish(id string, code int) {
 }
 
 // RefreshStatus asks what is open and what is granted.
-func (a *actions) RefreshStatus() {
+func (a *App) RefreshStatus() {
 	out, code := runSelf("status")
 	id, hosts := "", 0
 	if code == 0 || code == 2 {
@@ -214,7 +200,7 @@ func (a *actions) RefreshStatus() {
 
 // CloseHosts ends the session windows a stop finds: the ones no window shows
 // any more, which nothing else can reach.
-func (a *actions) CloseHosts() {
+func (a *App) CloseHosts() {
 	st := &a.St
 	if st.Busy {
 		return
@@ -222,20 +208,11 @@ func (a *actions) CloseHosts() {
 	st.Busy = true
 	st.Status = locales.ClosingHosts()
 	a.Invalidate()
-	go func() {
-		out, code := runSelf("stop")
-		a.appendLog(nonEmptyLines(out))
-		if code != 0 && code != 2 {
-			a.appendLog([]string{locales.ErrCloseHosts() + " (" + strconv.Itoa(code) + ")"})
-		}
-		a.setBusy(false, "")
-		a.Do(func() { a.St.Notify(locales.Done()) })
-		a.Do(a.RefreshStatus)
-	}()
+	go a.stopAndRefresh(locales.ErrCloseHosts)
 }
 
 // LogOff ends the child session.
-func (a *actions) LogOff() {
+func (a *App) LogOff() {
 	st := &a.St
 	if !st.Open {
 		return
@@ -243,23 +220,26 @@ func (a *actions) LogOff() {
 	st.Busy = true
 	st.Status = locales.LoggingOff()
 	a.Invalidate()
-	go func() {
-		out, code := runSelf("stop")
-		a.appendLog(nonEmptyLines(out))
-		if code != 0 && code != 2 {
-			a.appendLog([]string{locales.ErrLogOff() + " (" + strconv.Itoa(code) + ")"})
-		}
-		a.setBusy(false, "")
-		a.Do(func() { a.St.Notify(locales.Done()) })
-		a.Do(a.RefreshStatus)
-	}()
+	go a.stopAndRefresh(locales.ErrLogOff)
+}
+
+// stopAndRefresh is the background work shared by the two stop actions.
+func (a *App) stopAndRefresh(errorText func() string) {
+	out, code := runSelf("stop")
+	a.appendLog(nonEmptyLines(out))
+	if code != 0 && code != 2 {
+		a.appendLog([]string{errorText() + " (" + strconv.Itoa(code) + ")"})
+	}
+	a.setBusy(false, "")
+	a.Do(func() { a.St.Notify(locales.Done()) })
+	a.Do(a.RefreshStatus)
 }
 
 // RepairTransport restarts the local RDP transport — TermService and what
 // depends on it — which is what clears a handshake that keeps failing (E202).
 // The approval it needs is the elevated child's; once it is done the session of
 // the form is opened again, because that is what the button is for.
-func (a *actions) RepairTransport() {
+func (a *App) RepairTransport() {
 	st := &a.St
 	if st.Busy {
 		return
@@ -297,7 +277,7 @@ func (a *actions) RepairTransport() {
 }
 
 // ForgetPassword drops the cached password.
-func (a *actions) ForgetPassword() {
+func (a *App) ForgetPassword() {
 	_ = store.ForgetSecret()
 	a.Do(func() {
 		a.St.Password = ""
@@ -307,14 +287,14 @@ func (a *actions) ForgetPassword() {
 }
 
 // OpenDataFolder shows the folder the program keeps its things in.
-func (a *actions) OpenDataFolder() {
+func (a *App) OpenDataFolder() {
 	_ = os.MkdirAll(store.Dir(), 0o755)
 	_ = exec.Command("explorer.exe", store.Dir()).Start()
 	a.Do(func() { a.St.Notify(locales.OpenDataFolder() + " · " + store.Dir()) })
 }
 
 // ShowSession brings a session's child window to the front.
-func (a *actions) ShowSession(id string) bool {
+func (a *App) ShowSession(id string) bool {
 	for _, tab := range a.St.Sessions {
 		if tab.Session.ID() == id {
 			if !tab.Open {
@@ -329,7 +309,7 @@ func (a *actions) ShowSession(id string) bool {
 
 // ReconnectSession asks a running session's window to connect again: the
 // same buttons the window's own bar has, pressed from here.
-func (a *actions) ReconnectSession(id string) bool {
+func (a *App) ReconnectSession(id string) bool {
 	for _, tab := range a.St.Sessions {
 		if tab.Session.ID() != id || !tab.Open {
 			continue
@@ -344,7 +324,7 @@ func (a *actions) ReconnectSession(id string) bool {
 }
 
 // CloseSession ends one and drops its tab.
-func (a *actions) CloseSession(id string) {
+func (a *App) CloseSession(id string) {
 	target := -1
 	for i := range a.St.Sessions {
 		if a.St.Sessions[i].Session.ID() == id {
@@ -365,7 +345,7 @@ func (a *actions) CloseSession(id string) {
 }
 
 // ClearLog drops the log the window shows.
-func (a *actions) ClearLog() {
+func (a *App) ClearLog() {
 	if path := store.LogFile(); path != "" {
 		_ = os.WriteFile(path, nil, 0o644)
 	}
@@ -373,7 +353,7 @@ func (a *actions) ClearLog() {
 }
 
 // CopyLog puts the log on the clipboard.
-func (a *actions) CopyLog() {
+func (a *App) CopyLog() {
 	if err := copyText(a.St.Log); err != nil {
 		a.appendLog([]string{err.Error()})
 		return
@@ -385,7 +365,7 @@ func (a *actions) CopyLog() {
 }
 
 // SetLang switches the words and keeps the choice.
-func (a *actions) SetLang(lang string) {
+func (a *App) SetLang(lang string) {
 	a.Do(func() {
 		i18n.Set(lang)
 		a.St.Settings.Lang = lang
@@ -396,7 +376,7 @@ func (a *actions) SetLang(lang string) {
 }
 
 // SaveSettings keeps what the settings dialog asked for.
-func (a *actions) SaveSettings() {
+func (a *App) SaveSettings() {
 	s := a.St.Settings
 	s.Lang = i18n.Lang()
 	if s.Remember {
@@ -439,7 +419,3 @@ func tailLog(n int) string {
 	}
 	return strings.Join(lines, "\n")
 }
-
-var _ = sync.Mutex{}
-var _ = time.Now
-var _ = exec.Command

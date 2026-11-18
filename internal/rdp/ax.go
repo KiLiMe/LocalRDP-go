@@ -3,7 +3,6 @@ package rdp
 import (
 	"fmt"
 	"syscall"
-	"time"
 	"unsafe"
 
 	"github.com/lxn/win"
@@ -88,9 +87,6 @@ type controlSiteVtbl struct {
 	OnFocus, ShowPropertyFrame              uintptr
 }
 
-// InitNew 在 SetClientSite 之前调用会让 mstscax 崩溃（0xc0000005@0x8），默认跳过。
-var noInitNew = true
-
 type axHost struct {
 	cs    clientSite
 	ips   inPlaceSite
@@ -109,8 +105,6 @@ type axHost struct {
 	cookie  uint32
 	disp    unsafe.Pointer
 	onEvent func(id int32, args []variant)
-
-	appliedW, appliedH, appliedScale int
 }
 
 // ---------------------------------------------------------------- vtable
@@ -449,15 +443,11 @@ func (h *axHost) create(clsid *win.CLSID, hwnd win.HWND) error {
 
 	logf("步骤: CreateInstance ok obj=%p", objPtr)
 
-	// IPersistStreamInit::InitNew（ATL 的 CAxWindow 也这么做）
+	// 保留接口诊断；不调用 InitNew，它在 SetClientSite 前会使 mstscax 崩溃。
 	var psiPtr unsafe.Pointer
 	if hr := h.ole.QueryInterface(&iidIPersistStreamInit, &psiPtr); hr >= 0 && psiPtr != nil {
 		psi := (*persistStreamInit)(psiPtr)
 		logf("步骤: QI IPersistStreamInit ok obj=%p vtbl=%p InitNew=%#x", psiPtr, psi.lp, psi.lp.InitNew)
-		if !noInitNew {
-			r, _, _ := syscall.SyscallN(psi.lp.InitNew, uintptr(psiPtr))
-			logf("步骤: InitNew ok hr=0x%08X", uint32(r))
-		}
 		syscall.SyscallN(psi.lp.Release, uintptr(psiPtr))
 	} else {
 		logf("步骤: QI IPersistStreamInit hr=0x%08X", uint32(hr))
@@ -576,27 +566,6 @@ func (h *axHost) inearRect() win.RECT {
 		win.GetClientRect(h.hwnd, &rc)
 	}
 	return win.RECT{Left: 0, Top: h.top, Right: rc.Right, Bottom: rc.Bottom}
-}
-
-func (h *axHost) disconnect() {
-	if h.disp != nil {
-		if hr := (disp{h.disp}).call("Disconnect"); hr != 0 {
-			logf("Disconnect() hr=0x%08X", uint32(hr))
-		}
-		logf("已发送 Disconnect，等待控件收尾")
-		for i := 0; i < 30; i++ {
-			time.Sleep(100 * time.Millisecond)
-		}
-	}
-	if h.cp == nil {
-		return
-	}
-	if h.cookie != 0 {
-		syscall.SyscallN(h.cp.LpVtbl.Unadvise, uintptr(unsafe.Pointer(h.cp)), uintptr(h.cookie))
-		h.cookie = 0
-	}
-	h.cp.Release()
-	h.cp = nil
 }
 
 // ---------------------------------------------------------------- IOleInPlaceSiteEx / IOleControlSite

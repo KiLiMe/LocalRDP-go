@@ -284,15 +284,6 @@ func launchAsChild(parent syscall.Handle, cmdLine, workDir string, hidden bool, 
 	return true
 }
 
-func killPID(pid uint32) {
-	h, _, _ := procOpenProcess.Call(0x0001 /*PROCESS_TERMINATE*/, 0, uintptr(pid))
-	if h == 0 {
-		return
-	}
-	procTerminateProcess.Call(h, 1)
-	procCloseHandle.Call(h)
-}
-
 func acceptLaunch(sessionID, pid uint32) bool {
 	if pid == 0 {
 		return false
@@ -303,7 +294,7 @@ func acceptLaunch(sessionID, pid uint32) bool {
 	}
 	got, _ := processSessionID(pid)
 	logWarn(sprintf("New process pid=%d is in session %d, expected %d; terminating it", pid, got, sessionID))
-	killPID(pid)
+	_ = terminatePID(pid)
 	return false
 }
 
@@ -390,34 +381,35 @@ func launchInSession(sessionID uint32, command, workDir string, hidden bool, pid
 		if attempt > 0 {
 			sleepMS(400)
 		}
-		var pid uint32
-		if launchWithWtsToken(sessionID, command, workDir, hidden, &pid) && acceptLaunch(sessionID, pid) {
+		if pid, ok := tryLaunchInSession(sessionID, command, workDir, hidden); ok {
 			if pidOut != nil {
 				*pidOut = pid
 			}
 			return true
 		}
-		proc := openSessionProcess(sessionID)
-		if proc == 0 {
-			continue
-		}
-		pid = 0
-		if launchWithProcessToken(proc, command, workDir, hidden, &pid) && acceptLaunch(sessionID, pid) {
-			syscall.CloseHandle(proc)
-			if pidOut != nil {
-				*pidOut = pid
-			}
-			return true
-		}
-		pid = 0
-		if launchAsChild(proc, command, workDir, hidden, &pid) && acceptLaunch(sessionID, pid) {
-			syscall.CloseHandle(proc)
-			if pidOut != nil {
-				*pidOut = pid
-			}
-			return true
-		}
-		syscall.CloseHandle(proc)
 	}
 	return false
+}
+
+// tryLaunchInSession performs one attempt in the established fallback order.
+// The process handle belongs to this attempt, including its successful paths.
+func tryLaunchInSession(sessionID uint32, command, workDir string, hidden bool) (uint32, bool) {
+	var pid uint32
+	if launchWithWtsToken(sessionID, command, workDir, hidden, &pid) && acceptLaunch(sessionID, pid) {
+		return pid, true
+	}
+	proc := openSessionProcess(sessionID)
+	if proc == 0 {
+		return 0, false
+	}
+	defer syscall.CloseHandle(proc)
+	pid = 0
+	if launchWithProcessToken(proc, command, workDir, hidden, &pid) && acceptLaunch(sessionID, pid) {
+		return pid, true
+	}
+	pid = 0
+	if launchAsChild(proc, command, workDir, hidden, &pid) && acceptLaunch(sessionID, pid) {
+		return pid, true
+	}
+	return 0, false
 }

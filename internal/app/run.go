@@ -28,7 +28,6 @@ func Run(opts Options) int {
 	if fresh {
 		a.St.Active = -1
 	}
-	a.Opts = opts
 	launched := false
 	mygo.App.WhenReady(func() {
 		// Say the language again now that MyGo's main thread is up: its own
@@ -55,7 +54,7 @@ func Run(opts Options) int {
 			a.St.Open = false
 			a.St.Log = tailLog(200)
 		})
-		a.Do((*actions)(a).RefreshStatus)
+		a.Do(a.RefreshStatus)
 		if opts.Capture != "" {
 			go captureSoon(win, opts.Capture)
 		}

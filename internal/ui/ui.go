@@ -128,8 +128,6 @@ type State struct {
 	sizeModeSeen string
 	// WindowW and WindowH are the window's size, measured by view().
 	WindowW, WindowH float32
-	// Dark is the theme in front, as the window draws it.
-	Dark bool
 }
 
 // Tab is a session the window opened: a child window it can bring up and

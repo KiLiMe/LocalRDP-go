@@ -95,6 +95,10 @@ func TestDesktopScaleFollowsTheScreenUnlessAsked(t *testing.T) {
 		{"no inherited scaling keeps 100%", StartOptions{NoScaleInherit: true}, store.SizeFit, 144, 100},
 		{"stretch takes --scale", StartOptions{Scale: 175}, store.SizeScale, 144, 175},
 		{"stretch without a scale is 100%", StartOptions{}, store.SizeScale, 144, 100},
+		{"stretch clamps a negative scale", StartOptions{Scale: -1}, store.SizeScale, 144, 100},
+		{"stretch clamps below 100", StartOptions{Scale: 99}, store.SizeScale, 144, 100},
+		{"stretch clamps above 500", StartOptions{Scale: 501}, store.SizeScale, 144, 500},
+		{"fit ignores an explicit scale", StartOptions{Scale: 175}, store.SizeFit, 144, 150},
 		{"an explicit scale wins over the option", StartOptions{NoScaleInherit: true, Scale: 150}, store.SizeScale, 144, 150},
 	}
 	for _, c := range cases {

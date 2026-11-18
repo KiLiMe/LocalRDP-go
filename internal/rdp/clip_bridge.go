@@ -1,17 +1,20 @@
 package rdp
 
 import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
 	"runtime"
-	"strconv"
-	"strings"
+	"sync"
 	"syscall"
+	"time"
 	"unsafe"
 
 	"github.com/lxn/win"
 	"localrdp/internal/win32"
 )
 
-// dropFiles 是 DROPFILES：DWORD pFiles; POINT pt; BOOL fNC; BOOL fWide。
 type dropFiles struct {
 	PFiles uint32
 	Pt     win.POINT
@@ -20,67 +23,62 @@ type dropFiles struct {
 }
 
 const (
-	clipRoleHost  = 1
-	clipRoleChild = 2
-
+	clipRoleHost    = 1
+	clipRoleChild   = 2
 	clipPollTimer   = 1
 	clipParentTimer = 2
-	clipWMClose     = win.WM_CLOSE
 )
 
 type clipState struct {
-	hwnd    win.HWND
-	role    int
-	parent  uint32
-	inPath  string
-	outPath string
+	hwnd            win.HWND
+	role            int
+	parent          uint32
+	config          clipConfig
+	inPath, outPath string
+	lastIncoming    string
+	lastClipboard   uint32
+}
 
-	seq         uint64
-	lastWritten uint64
-	lastApplied uint64
-	ignoreOnce  bool
-	lastPayload string
+type clipEndpoint struct {
+	hwnd   win.HWND
+	config clipConfig
+	done   <-chan struct{}
 }
 
 var (
-	gClip       *clipState
-	clipStarted bool
+	clipWindows      sync.Map // HWND -> *clipState; each state belongs to its window thread.
+	procClipSequence = syscall.NewLazyDLL("user32.dll").NewProc("GetClipboardSequenceNumber")
 )
 
-func clipPaths(role int) (outPath, inPath string) {
-	dir := localAppData() + "\\LocalRDP"
-	ensureDir(dir)
-	base := dir + "\\"
-	if role == clipRoleHost {
-		return base + "clip-to-child.txt", base + "clip-to-parent.txt"
-	}
-	return base + "clip-to-parent.txt", base + "clip-to-child.txt"
+func clipboardSequence() uint32 {
+	v, _, _ := procClipSequence.Call()
+	return uint32(v)
 }
 
 func (c *clipState) publish() {
-	if c.ignoreOnce {
-		c.ignoreOnce = false
+	seq := clipboardSequence()
+	if seq == c.lastClipboard {
 		return
 	}
 	if !win.IsClipboardFormatAvailable(uint32(win.CF_HDROP)) {
+		c.lastClipboard = seq
 		return
 	}
 	paths := readClipboardFiles()
 	if len(paths) == 0 {
 		return
 	}
-	payload := strings.Join(paths, "\n")
-	if payload == c.lastPayload {
+	id, err := clipID()
+	if err != nil {
+		logWarn("生成剪贴板报文标识失败: " + err.Error())
 		return
 	}
-	c.seq++
-	body := "SEQ=" + strconv.FormatUint(c.seq, 10) + "\r\n" + strings.Join(paths, "\r\n") + "\r\n"
-	if !writeUTF8File(c.outPath, body) {
-		logWarn("写剪贴板报文失败: " + c.outPath)
+	packet := clipPacket{Run: c.config.Run, Source: c.role, ID: id, Paths: paths}
+	if err := writeClipJSON(c.outPath, packet); err != nil {
+		logWarn("写剪贴板报文失败: " + err.Error())
 		return
 	}
-	c.lastWritten = c.seq
-	c.lastPayload = payload
+	c.lastClipboard = seq
 	logf("clipboard -> %s (%d 个文件)", c.outPath, len(paths))
 }
 
@@ -105,7 +103,7 @@ func readClipboardFiles() []string {
 }
 
 // setClipboardFiles 写入 CF_HDROP（DROPFILES 头 + 双 NUL 结尾的宽字符串列表）。
-func setClipboardFiles(paths []string) bool {
+func setClipboardFiles(hwnd win.HWND, paths []string) (uint32, bool) {
 	var payload []uint16
 	for _, p := range paths {
 		payload = append(payload, syscall.StringToUTF16(p)...)
@@ -114,12 +112,12 @@ func setClipboardFiles(paths []string) bool {
 	total := int(unsafe.Sizeof(dropFiles{})) + len(payload)*2
 	h := win.GlobalAlloc(win.GMEM_MOVEABLE|win.GMEM_ZEROINIT, uintptr(total))
 	if h == 0 {
-		return false
+		return 0, false
 	}
 	p := win.GlobalLock(h)
 	if p == nil {
 		win.GlobalFree(h)
-		return false
+		return 0, false
 	}
 	df := (*dropFiles)(p)
 	df.PFiles = uint32(unsafe.Sizeof(dropFiles{}))
@@ -128,55 +126,41 @@ func setClipboardFiles(paths []string) bool {
 	copy(dst, payload)
 	win.GlobalUnlock(h)
 
-	if !win.OpenClipboard(0) {
+	if !win.OpenClipboard(hwnd) {
 		win.GlobalFree(h)
-		return false
+		return 0, false
 	}
 	defer win.CloseClipboard()
 	win.EmptyClipboard()
 	if win.SetClipboardData(uint32(win.CF_HDROP), win.HANDLE(h)) == 0 {
 		win.GlobalFree(h)
-		return false
+		return 0, false
 	}
-	return true
+	return clipboardSequence(), true
 }
 
 func (c *clipState) applyIncoming() {
-	text, ok := readUTF8File(c.inPath)
-	if !ok || text == "" {
+	packet, err := readClipPacket(c.inPath, c.config.Run, c.role)
+	if err != nil || packet.ID == c.lastIncoming {
 		return
 	}
-	lines := strings.Split(strings.ReplaceAll(text, "\r", ""), "\n")
-	if len(lines) == 0 || !strings.HasPrefix(lines[0], "SEQ=") {
+	seq, ok := setClipboardFiles(c.hwnd, packet.Paths)
+	if !ok {
 		return
 	}
-	seq, err := strconv.ParseUint(strings.TrimSpace(lines[0][4:]), 10, 64)
-	if err != nil || seq == 0 || seq == c.lastApplied || seq == c.lastWritten {
-		return
-	}
-	var paths []string
-	for _, l := range lines[1:] {
-		if s := strings.TrimSpace(l); s != "" {
-			paths = append(paths, s)
-		}
-	}
-	if len(paths) == 0 {
-		return
-	}
-	if !setClipboardFiles(paths) {
-		logWarn("设置剪贴板失败")
-		return
-	}
-	c.lastApplied = seq
-	c.ignoreOnce = true
-	logf("clipboard <- %s (%d 个文件)", c.inPath, len(paths))
+	c.lastIncoming = packet.ID
+	// Identify the actual clipboard generation we wrote, rather than swallowing
+	// the next notification, which might already describe a user's newer copy.
+	c.lastClipboard = seq
+	logf("clipboard <- %s (%d 个文件)", c.inPath, len(packet.Paths))
 }
 
 func clipWndProc(hwnd win.HWND, msg uint32, wParam, lParam uintptr) uintptr {
-	c := gClip
-	if c == nil {
+	value, ok := clipWindows.Load(hwnd)
+	if !ok {
 		return win.DefWindowProc(hwnd, msg, wParam, lParam)
 	}
+	c := value.(*clipState)
 	switch msg {
 	case win.WM_CLIPBOARDUPDATE:
 		c.publish()
@@ -184,19 +168,18 @@ func clipWndProc(hwnd win.HWND, msg uint32, wParam, lParam uintptr) uintptr {
 	case win.WM_TIMER:
 		switch wParam {
 		case clipPollTimer:
+			c.publish() // Retry a clipboard read/write that was temporarily busy.
 			c.applyIncoming()
 		case clipParentTimer:
 			if c.parent != 0 && !processAlive(c.parent) {
-				logInfo("父进程已退出，剪贴板桥结束")
 				win.DestroyWindow(hwnd)
 			}
 		}
 		return 0
-	case clipWMClose:
+	case win.WM_CLOSE:
 		win.DestroyWindow(hwnd)
 		return 0
 	case win.WM_DESTROY:
-		removeClipboardFormatListener(uintptr(hwnd))
 		win.PostQuitMessage(0)
 		return 0
 	}
@@ -205,39 +188,70 @@ func clipWndProc(hwnd win.HWND, msg uint32, wParam, lParam uintptr) uintptr {
 
 var clipWndProcCb = syscall.NewCallback(clipWndProc)
 
-// clipBridgeMain 在当前线程跑一个仅消息窗口 + 消息循环，直到窗口销毁。
-func clipBridgeMain(role int, parent uint32) {
+type clipStartResult struct {
+	hwnd win.HWND
+	err  error
+}
+
+func clipBridgeMain(role int, parent uint32, config clipConfig, ready chan<- clipStartResult) {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
-
-	outPath, inPath := clipPaths(role)
-	c := &clipState{role: role, parent: parent, outPath: outPath, inPath: inPath}
-	gClip = c
-
-	inst := win.GetModuleHandle(nil)
-	wc := win.WNDCLASSEX{
-		CbSize:        uint32(unsafe.Sizeof(win.WNDCLASSEX{})),
-		LpfnWndProc:   clipWndProcCb,
-		HInstance:     inst,
-		LpszClassName: win32.UTF16Ptr("LocalRDP.ClipBridge"),
+	report := func(hwnd win.HWND, err error) {
+		if ready != nil {
+			ready <- clipStartResult{hwnd, err}
+		} else if err != nil {
+			logWarn(err.Error())
+		}
 	}
+	if config.Run == "" || config.Dir == "" {
+		report(0, fmt.Errorf("缺少文件剪贴板桥配置"))
+		return
+	}
+	c := &clipState{role: role, parent: parent, config: config}
+	c.outPath, c.inPath = config.paths(role)
+	// Startup is a watermark: old messages must never replace the clipboard
+	// merely because a helper restarted or a session reconnected.
+	if packet, err := readClipPacket(c.inPath, config.Run, role); err == nil {
+		c.lastIncoming = packet.ID
+	}
+	c.lastClipboard = clipboardSequence()
+	inst := win.GetModuleHandle(nil)
+	wc := win.WNDCLASSEX{CbSize: uint32(unsafe.Sizeof(win.WNDCLASSEX{})), LpfnWndProc: clipWndProcCb,
+		HInstance: inst, LpszClassName: win32.UTF16Ptr("LocalRDP.ClipBridge")}
 	win.RegisterClassEx(&wc)
-
-	hwnd := win.CreateWindowEx(0, win32.UTF16Ptr("LocalRDP.ClipBridge"), nil, 0, 0, 0, 0, 0,
-		win.HWND_MESSAGE, 0, inst, nil)
+	hwnd := win.CreateWindowEx(0, wc.LpszClassName, nil, 0, 0, 0, 0, 0, win.HWND_MESSAGE, 0, inst, nil)
 	if hwnd == 0 {
-		logWarn("剪贴板桥创建消息窗失败")
-		gClip = nil
+		report(0, fmt.Errorf("剪贴板桥创建消息窗失败"))
 		return
 	}
 	c.hwnd = hwnd
-	win.AddClipboardFormatListener(hwnd)
-	win.SetTimer(hwnd, clipPollTimer, 400, 0)
-	if role == clipRoleChild {
-		win.SetTimer(hwnd, clipParentTimer, 1000, 0)
+	clipWindows.Store(hwnd, c)
+	defer clipWindows.Delete(hwnd)
+	defer win.DestroyWindow(hwnd)
+	if !win.AddClipboardFormatListener(hwnd) {
+		report(0, fmt.Errorf("剪贴板桥注册监听失败"))
+		return
 	}
-	logf("剪贴板桥已就绪 role=%d out=%s in=%s", role, outPath, inPath)
-
+	defer removeClipboardFormatListener(uintptr(hwnd))
+	if win.SetTimer(hwnd, clipPollTimer, 400, 0) == 0 {
+		report(0, fmt.Errorf("剪贴板桥创建轮询定时器失败"))
+		return
+	}
+	defer win.KillTimer(hwnd, clipPollTimer)
+	if role == clipRoleChild {
+		defer cleanupClipFiles(config)
+		if win.SetTimer(hwnd, clipParentTimer, 1000, 0) == 0 {
+			report(0, fmt.Errorf("剪贴板桥创建父进程定时器失败"))
+			return
+		}
+		defer win.KillTimer(hwnd, clipParentTimer)
+		if err := writeClipJSON(config.readyPath(), clipReady{Run: config.Run, PID: currentProcessID(), Session: currentSessionID()}); err != nil {
+			report(0, fmt.Errorf("剪贴板桥写就绪标记失败: %w", err))
+			return
+		}
+	}
+	report(hwnd, nil)
+	logf("剪贴板桥已就绪 role=%d run=%s", role, config.Run)
 	var msg win.MSG
 	for {
 		r := win.GetMessage(&msg, 0, 0, 0)
@@ -247,21 +261,63 @@ func clipBridgeMain(role int, parent uint32) {
 		win.TranslateMessage(&msg)
 		win.DispatchMessage(&msg)
 	}
-	win.KillTimer(hwnd, clipPollTimer)
-	win.KillTimer(hwnd, clipParentTimer)
-	gClip = nil
 }
 
-func startClipHost() {
-	if clipStarted {
+// startClipHost creates the endpoint owned by one session host.
+func startClipHost() *clipEndpoint {
+	run, err := clipID()
+	if err != nil {
+		logWarn(err.Error())
+		return nil
+	}
+	config := clipConfig{Run: run, Dir: filepath.Join(localAppData(), "LocalRDP", "clipboard", run)}
+	if err := os.MkdirAll(config.Dir, 0700); err != nil {
+		logWarn(err.Error())
+		return nil
+	}
+	ready := make(chan clipStartResult, 1)
+	done := make(chan struct{})
+	go func() { defer close(done); clipBridgeMain(clipRoleHost, 0, config, ready) }()
+	result := <-ready
+	if result.err != nil {
+		<-done
+		cleanupClipFiles(config)
+		logWarn(result.err.Error())
+		return nil
+	}
+	return &clipEndpoint{hwnd: result.hwnd, config: config, done: done}
+}
+
+// running is read by the owner thread; only done crosses the thread boundary.
+func (e *clipEndpoint) running() bool {
+	if e == nil {
+		return false
+	}
+	select {
+	case <-e.done:
+		return false
+	default:
+		return true
+	}
+}
+
+func (e *clipEndpoint) stop() {
+	if e == nil {
 		return
 	}
-	clipStarted = true
-	go clipBridgeMain(clipRoleHost, 0)
-}
-
-func stopClipHost() {
-	if gClip != nil && gClip.role == clipRoleHost && gClip.hwnd != 0 {
-		win.PostMessage(gClip.hwnd, clipWMClose, 0, 0)
+	if e.running() {
+		win.PostMessage(e.hwnd, win.WM_CLOSE, 0, 0)
+	}
+	select {
+	case <-e.done:
+		// A live child removes the exchange files when its parent exits. If no
+		// child started, the host owns the cleanup, including launch failures.
+		data, _ := os.ReadFile(e.config.readyPath())
+		var child clipReady
+		if json.Unmarshal(data, &child) != nil || !processAlive(child.PID) {
+			cleanupClipFiles(e.config)
+		}
+	case <-time.After(time.Second):
+		logWarn("等待父会话文件桥退出超时")
 	}
 }
