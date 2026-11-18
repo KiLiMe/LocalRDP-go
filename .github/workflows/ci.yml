@@ -31,6 +31,10 @@ jobs:
           go-version-file: go.mod
           cache: true
 
+      - name: Version
+        shell: pwsh
+        run: pwsh .\Scripts\build.ps1 -CheckVersion
+
       - name: Vet
         run: go vet ./...
 
@@ -148,4 +152,8 @@ jobs:
           $notesPath = Join-Path $env:RUNNER_TEMP 'notes.md'
           Set-Content -LiteralPath $notesPath -Value $notes -Encoding utf8
 
-          gh release create $tag $exe $zip --title "LocalRDP $tag" --notes-file $notesPath
+          $releaseFlags = @()
+          if ($ver.Split('+')[0].Contains('-')) {
+            $releaseFlags = @('--prerelease', '--latest=false')
+          }
+          gh release create $tag $exe $zip --title "LocalRDP $tag" --notes-file $notesPath @releaseFlags

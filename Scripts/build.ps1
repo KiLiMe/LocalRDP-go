@@ -4,7 +4,7 @@
     pwsh .\Scripts\build.ps1                   -> 打包到 build\windows-amd64\localrdp.exe（本地构建不出 zip）
     pwsh .\Scripts\build.ps1 -Clean            -> 先删 build 目录再打包
     pwsh .\Scripts\build.ps1 -Test             -> 打包前先跑 go vet 与 go test
-    pwsh .\Scripts\build.ps1 -Version 2026.11.11.1
+    pwsh .\Scripts\build.ps1 -Version 1.0.1
                                                -> 发版模式：mygo.json 里的版本必须是这一串（发版时对 tag 用），
                                                   并压成 build\localrdp-<版本>-windows-amd64.zip
 
@@ -17,6 +17,7 @@
 param(
     [switch]$Clean,
     [switch]$Test,
+    [switch]$CheckVersion,
     [string]$Version = ''
 )
 
@@ -38,22 +39,36 @@ if (-not (Test-Path -LiteralPath $Config)) {
 
 # 版本：mygo.json 是唯一来源，-Version 只是断言。
 $target = [string](Get-Content -LiteralPath $Config -Raw | ConvertFrom-Json).version
-# SemVer 2.0.0：主.次.修，可选 -预发布 与 +构建；数字段不许前导零。
-if ($target -notmatch '^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$') {
-    Write-Host "  [ERR] mygo.json 的 version 要是语义化版本（主.次.修，如 1.4.2；tag 去掉 v）：'$target'。" -ForegroundColor Red
+# SemVer 2.0.0：预发布的纯数字标识不许前导零，构建标识允许。
+$number = '(?:0|[1-9][0-9]*)'
+$preID = '(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)'
+$pattern = "\A(?<core>$number\.$number\.$number)(?:-(?<pre>$preID(?:\.$preID)*))?(?:\+(?<build>[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?\z"
+$parsed = [regex]::Match($target, $pattern)
+if (-not $parsed.Success) {
+    Write-Host "  [ERR] mygo.json 的 version 必须符合 SemVer 2.0.0：'$target'。" -ForegroundColor Red
     exit 1
 }
-# exe 的版本资源是 4 个 uint16，超了会静默回绕。
-$numeric = (($target -split '-')[0] -split '\+')[0]
+# Windows 数字资源只能容纳四段 uint16；转换失败也应给出明确错误。
+$numeric = $parsed.Groups['core'].Value
 foreach ($part in $numeric.Split('.')) {
-    if ([int]$part -gt 65535) {
+    $component = [uint16]0
+    if (-not [uint16]::TryParse($part, [ref]$component)) {
         Write-Host "  [ERR] 版本号的每一段最多 65535（Windows 版本资源的上限）：'$target'。" -ForegroundColor Red
         exit 1
     }
 }
-if ($Version -and $Version -ne $target) {
+if ($Version -and $Version -cne $target) {
     Write-Host "  [ERR] 版本对不上：-Version 是 $Version，mygo.json 里是 '$target'。" -ForegroundColor Red
     exit 1
+}
+# mygo v0.7.4 只去掉 '-' 后缀：纯 +构建信息会使补丁数字解析失败。
+if ($parsed.Groups['build'].Success -and -not $parsed.Groups['pre'].Success) {
+    Write-Host "  [ERR] SemVer 合法，但 mygo v0.7.4 无法正确打包仅带 +构建信息的版本：'$target'。" -ForegroundColor Red
+    exit 1
+}
+if ($CheckVersion) {
+    Write-Host "  [OK] version $target"
+    exit 0
 }
 
 if ($Clean -and (Test-Path -LiteralPath $BuildDir)) {
@@ -96,9 +111,12 @@ if (-not (Test-Path -LiteralPath $Exe)) {
 }
 
 # exe 属性里的版本来自 mygo.json，程序里的是 -X 注入的同一个数字；读回来对账。
-$fileVersion = (Get-Item -LiteralPath $Exe).VersionInfo.FileVersion
-if ($fileVersion -ne $target) {
-    Write-Host "  [ERR] exe 属性里的版本是 '$fileVersion'，mygo.json 是 '$target'。" -ForegroundColor Red
+$info = (Get-Item -LiteralPath $Exe).VersionInfo
+$actualNumeric = "$($info.FileMajorPart).$($info.FileMinorPart).$($info.FileBuildPart).$($info.FilePrivatePart)"
+$productNumeric = "$($info.ProductMajorPart).$($info.ProductMinorPart).$($info.ProductBuildPart).$($info.ProductPrivatePart)"
+if ($info.FileVersion -cne $target -or $info.ProductVersion -cne $target -or
+    $actualNumeric -ne "$numeric.0" -or $productNumeric -ne "$numeric.0") {
+    Write-Host "  [ERR] exe 版本不一致：File=$($info.FileVersion) ($actualNumeric)，Product=$($info.ProductVersion) ($productNumeric)，预期 $target ($numeric.0)。" -ForegroundColor Red
     exit 1
 }
 
